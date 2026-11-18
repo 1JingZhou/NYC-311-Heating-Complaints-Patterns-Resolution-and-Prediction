@@ -1,0 +1,3 @@
+"model","train_start","train_end","outcome_cutoff","n_train","refitted"
+"Logistic Train Oct-Jan",2025-10-01,2026-01-31,"2026-02-01",211607,FALSE
+"Logistic Train Oct-May",2025-10-01,2026-05-31,"2026-06-01",340316,TRUE

@@ -1,0 +1,4 @@
+"comparison","chisq","df","p"
+"Common linear vs common spline",12.0132236198951,2,0.00246241719975684
+"Common spline vs borough-specific spline",28.8401530238698,12,0.00416103079232701
+"Borough-specific linear vs spline",34.3322656314831,10,0.000162222506195419

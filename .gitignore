@@ -1,0 +1,36 @@
+# R session and local installation files
+.R-library/
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+.Rprofile
+.Renviron
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Logs, temporary files, and checkpoints
+*.log
+*.tmp
+~$*
+__pycache__/
+.ipynb_checkpoints/
+
+# Raw paged download snapshots (can be regenerated)
+data/311_pages_*/
+
+# Large raw/full complaint files
+# Keep the smaller shared summary CSV, dictionary, and cleaning log.
+shared_data/complaints_full.csv
+shared_data/complaints_full.rds
+data/311_heat_raw_snapshot.csv
+
+# RDS models and data caches are generally not portable artifacts for GitHub
+*.rds
+
+# Ignore local package/model/result caches where present
+**/cache/
+**/caches/

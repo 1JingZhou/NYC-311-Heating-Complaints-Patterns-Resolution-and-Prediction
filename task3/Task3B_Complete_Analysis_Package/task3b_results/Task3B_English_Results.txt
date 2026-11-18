@@ -1,0 +1,17 @@
+Task 3B: Three-Day Closure Prediction - Results and Interpretation
+
+The cleaned 50,000-request sample retained 49,813 complaints after excluding 187 records with unavailable historical predictors. The training set contained 32,462 requests (October 2025-January 2026), and the untouched test set contained 17,351 requests (February-May 2026).
+The three-day closure rate was 82.0% in training and 75.6% in testing.
+
+The binary outcome equals one if a request was closed within 72 hours after creation, and zero otherwise. All input features were available at request creation: borough, weekday, creation hour, time index, prior-day weather, and historical complaint volume. The final closure status, closing time, and same-day complete weather summaries were excluded as predictors.
+
+On the held-out test period, the logistic regression, LASSO logistic regression, and random forest achieved AUCs of 0.715, 0.718, and 0.722, respectively.
+The corresponding log losses were 0.502, 0.499, and 0.519, respectively. Higher AUC indicates better ranking of closures; lower log loss indicates better probability predictions.
+At a 0.50 classification threshold, logistic regression specificity was 23.5%, compared with 21.3% for the random forest. The test-set majority-class baseline accuracy was 75.6%.
+
+The largest decreases in random-forest AUC after permutation were for log_city_n_lag7_mean, borough, and temp_prev_mean. This measures predictive importance, not causal effects.
+A date-block bootstrap yielded a 95% interval of [0.683, 0.748] for random-forest AUC and [-0.006, 0.024] for its AUC difference relative to logistic regression.
+
+Limitations: The observational data do not support causal interpretations. Closing timestamps may reflect administrative actions rather than repairs. Multiple requests can originate from the same building, and borough housing stock differs. The single weather source covers Central Park only. Temporal changes in closure rates may reduce transportability. The 50,000-row input is a fixed sample; findings should be described as sample-based.
+
+All performance values in this file are calculated by running this R script; they supersede preliminary estimates obtained from other statistical software.

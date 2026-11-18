@@ -1,0 +1,8 @@
+"group","n"
+"Original sample",50000
+"Excluded for unavailable lags",187
+"Modeling sample",49813
+"Training (Oct-Jan)",32462
+"LASSO development (Oct-Dec)",20882
+"LASSO validation (Jan)",11580
+"Test (Feb-May)",17351

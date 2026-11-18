@@ -1,0 +1,27 @@
+dataset,variable,description
+complaints_full,unique_key,311 request ID
+complaints_full,created_date,Request creation time (New York local time)
+complaints_full,closed_date,Request closing time (New York local time); empty if still open at snapshot
+complaints_full,created_day,Calendar date of created_date
+complaints_full,borough,"BRONX, BROOKLYN, MANHATTAN, QUEENS, STATEN ISLAND"
+complaints_full,status,Request status at snapshot (Closed or Open)
+complaints_full,event,"1 = closed (event observed), 0 = still open at snapshot (right-censored)"
+complaints_full,time_hours,"Hours from creation to closing; for open requests, hours from creation to snapshot (2026-10-30)"
+complaints_full,time_days,time_hours / 24
+complaints_full,log_time,log(time_hours) for closed requests; empty for open requests
+complaints_full,closed_3d,"Task 3B label: 1 = closed within 3 days, 0 = not"
+complaints_full,dow,Day of week of creation (Mon-Sun)
+complaints_full,day_index,Days since 2025-10-01 (time trend)
+complaints_full,temp_mean,"Daily mean temperature (deg F), Central Park, Open-Meteo (model-based)"
+complaints_full,temp_min,Daily minimum temperature (deg F)
+complaints_full,temp_max,Daily maximum temperature (deg F)
+complaints_full,precip,Daily precipitation (inches)
+daily_counts,borough,Borough
+daily_counts,created_day,Calendar date
+daily_counts,n_complaints,Number of complaints in that borough on that day (0 if none)
+daily_counts,n_lag1,"Same borough, previous day count (empty on the first day)"
+daily_counts,n_lag7_mean,"Same borough, mean count of the previous 7 days (empty for the first 7 days)"
+daily_counts,city_n_lag1,Citywide count on the previous day
+daily_counts,city_n_lag7_mean,Citywide mean count of the previous 7 days
+daily_counts,"temp_mean, temp_min, temp_max, precip",Same-day weather (same as above)
+daily_counts,"dow, day_index",Same definitions as above

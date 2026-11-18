@@ -1,0 +1,8 @@
+step,rows_remaining,rows_removed
+Raw download,341824,0
+Drop duplicate unique_key,341824,0
+Drop missing created_date,341824,0
+Drop missing/unspecified borough,341823,1
+Drop closed_date earlier than created_date,341823,0
+Drop zero-duration requests,341801,22
+Keep created date within study window,341801,0

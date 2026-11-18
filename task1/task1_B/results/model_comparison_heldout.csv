@@ -1,0 +1,13 @@
+"scheme","model","n_pred","RMSE","MAE"
+"Blocked 6-fold by date","M0 common linear",1215,116.152680714553,67.6024132871625
+"Train Oct-Jan, test Feb-May","M0 common linear",600,99.4076056752377,64.2022800799798
+"Blocked 6-fold by date","M1 borough-specific linear",1215,116.338281549709,66.9571276272756
+"Train Oct-Jan, test Feb-May","M1 borough-specific linear",600,100.614190476052,64.5545452537804
+"Blocked 6-fold by date","M2 common spline",1215,120.461033904103,69.7592219549808
+"Train Oct-Jan, test Feb-May","M2 common spline",600,79.3957994013545,51.9337156925184
+"Blocked 6-fold by date","M3 borough-specific spline",1215,122.641531792896,70.4498327911488
+"Train Oct-Jan, test Feb-May","M3 borough-specific spline",600,75.5465286061469,50.2406920908331
+"Blocked 6-fold by date","M4 common broken-stick",1215,120.583732976018,68.8903998245229
+"Train Oct-Jan, test Feb-May","M4 common broken-stick",600,93.0610791031751,58.3505681345572
+"Blocked 6-fold by date","M5 borough slopes + threshold",1215,123.001317924589,69.3532994637303
+"Train Oct-Jan, test Feb-May","M5 borough slopes + threshold",600,93.571409914143,58.2672683856164

@@ -1,0 +1,26 @@
+$`Manual model settings`
+  selected_core_model MAE_improvement improved_months keep_recent
+1         NB_baseline         1.15154               3        TRUE
+                                            selection_method
+1 Overall MAE improvement > 0 and at least 3 months improved
+
+$`Retraining comparison`
+           model test_month   n      RMSE       MAE       Bias mean_actual
+1  Fixed January    2026-02 140 158.44063 100.08470  -8.923893   421.60714
+2  Fixed January    2026-03 155  85.50093  63.23635 -61.143617   192.14839
+3  Fixed January    2026-04 150  99.08778  70.57248 -70.462018   130.35333
+4  Fixed January    2026-05 155  48.83602  36.47826 -36.390817    63.37419
+5 Monthly update    2026-02 140 158.44063 100.08470  -8.923893   421.60714
+6 Monthly update    2026-03 155  61.93757  41.03035 -34.231847   192.14839
+7 Monthly update    2026-04 150  53.55312  34.03368 -21.517498   130.35333
+8 Monthly update    2026-05 155  22.54155  16.75637   6.833912    63.37419
+  months_since_january
+1                    1
+2                    2
+3                    3
+4                    4
+5                    1
+6                    2
+7                    3
+8                    4
+

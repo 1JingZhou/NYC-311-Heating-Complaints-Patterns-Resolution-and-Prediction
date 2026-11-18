@@ -1,0 +1,2 @@
+"selected_core_model","MAE_improvement","improved_months","keep_recent","selection_method"
+"NB_baseline",1.15153965877901,3,TRUE,"Overall MAE improvement > 0 and at least 3 months improved"

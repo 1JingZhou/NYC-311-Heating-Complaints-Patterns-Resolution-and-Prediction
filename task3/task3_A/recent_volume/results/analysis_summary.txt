@@ -1,0 +1,11 @@
+$`Recent volume comparison`
+           model   n     RMSE      MAE      Bias mean_actual
+1    With recent 600 87.73113 46.78975 -14.53942    196.9733
+2 Without recent 600 87.67151 47.94129 -12.63243    196.9733
+
+$`Model choice`
+  selected_core_model MAE_improvement improved_months keep_recent
+1         NB_baseline         1.15154               3        TRUE
+                                            selection_method
+1 Overall MAE improvement > 0 and at least 3 months improved
+
