@@ -6,20 +6,6 @@ This project focuses on "How can NYC better address heating and hot water compla
 2. Resolution speed: analyze detailed changing pattern of resolution speed associated with borough.
 3. Prediction: predict the complaint counts and closure status of a complaint within 3 days, and test algorithms' generalization ability to new and unseen data.  
 
-
-<span style="color:red;">Professor's suggestion:</span>
-
-<ul style="color:red;">
-  <li>Task 1: different results under likelihood-ratio test &amp; joint Wald test are different. Explain test setup and the reason in detail.</li>
-  <li>Task 2: Piece-wise cox is better (highlight)</li>
-  <li>For Task 1 &amp; 2, list the potential confonders in time (e.g. building situation...). Mark as a limitation.</li>
-  <li>Task 3: bootstrap assumes samples are independent in time, but it's not the case here. Mark as a limitation.
-    <ul>
-      <li>Under new setup, there's no bootstrap</li>
-    </ul>
-  </li>
-</ul>
-
 ## Dataset
 ### NYC Open Data — 311 Service Requests from 2020 to Present
 
@@ -38,9 +24,104 @@ This project focuses on "How can NYC better address heating and hot water compla
 
 ## File Structure
 
+```text
+.
+|-- .gitignore
+|-- data/
+|-- load_and_clean.R
+|-- README.md
+|-- setup_packages.R
+|-- shared_data/
+|-- task1/
+|   |-- task1_A/
+|   |   |-- base_model.R
+|   |   |-- EDA.R
+|   |   |-- eda_output/
+|   |   |-- model_tests.pdf
+|   |   \-- temperature_pearson_residuals.png
+|   \-- task1_B/
+|       |-- figures/
+|       |-- regional_and_nonlinear.R
+|       \-- results/
+|-- task2/
+|   \-- 5291_Task2_Code.Rmd
+\-- task3/
+    |-- data/
+    |-- load_new_season_data.R
+    |-- shared_data/
+    |-- task3_A/
+    |   |-- model_comparison/
+    |   |   |-- figures/
+    |   |   |-- results/
+    |   |   \-- run.R
+    |   |-- model_followup/
+    |   |   |-- figures/
+    |   |   |-- results/
+    |   |   \-- run.R
+    |   |-- new_season/
+    |   |   |-- figures/
+    |   |   |-- results/
+    |   |   \-- run.R
+    |   |-- plot_helpers.R
+    |   |-- prediction_helpers.R
+    |   |-- recent_volume/
+    |   |   |-- figures/
+    |   |   |-- results/
+    |   |   \-- run.R
+    |   \-- rf_tuning/
+    |       |-- run.R
+    |       |-- selected_parameters.csv
+    |       |-- tuning_scores.csv
+    |       \-- validation_folds.csv
+    |-- task3_B/
+    |   |-- model_comparison/
+    |   |   |-- experiment_A/
+    |   |   |   |-- figures/
+    |   |   |   |-- monthly_closure_rates/
+    |   |   |   |-- monthly_closure_rates.R
+    |   |   |   |-- results/
+    |   |   |   |-- run.R
+    |   |   |   \-- training_exclusions.R
+    |   |   \-- experiment_B/
+    |   |       |-- figures/
+    |   |       |-- results/
+    |   |       |-- run.R
+    |   |       \-- training_censoring.R
+    |   |-- model_followup/
+    |   |   |-- figures/
+    |   |   |-- results/
+    |   |   \-- run.R
+    |   |-- new_season/
+    |   |   |-- figures/
+    |   |   |-- results/
+    |   |   \-- run.R
+    |   |-- plot_helpers.R
+    |   |-- prediction_helpers.R
+    |   \-- rf_tuning/
+    |       |-- run.R
+    |       |-- selected_parameters.csv
+    |       |-- tuning_scores.csv
+    |       \-- validation_folds.csv
+    |-- Task3A_daily_volume/
+    |   |-- figures/
+    |   |-- README.md
+    |   |-- results/
+    |   \-- task3a_daily_count_prediction.R
+    \-- Task3B_Complete_Analysis_Package/
+        |-- cleaning_log.csv
+        |-- complaints_sample.csv
+        |-- daily_counts.csv
+        |-- data_dictionary.csv
+        |-- README_Task3B.txt
+        |-- Task3B_Preliminary_Results_and_Interpretation.md
+        |-- task3b_results/
+        |-- Task3B_ThreeDay_Closure_Prediction.R
+        \-- weather_daily.csv
+```
+
 ## File Content Introduction
 
-- `setup_packages.R`: Installs tidyverse and lubridate.  
+- `setup_packages.R`: Installs packages for data preparation, analysis, prediction, and report rendering.
 - `load_and_clean.R`: Downloads and cleans complaint and weather data.  
   - Output: complaint records, daily counts, weather, a data dictionary, and a cleaning log to `shared_data/`.
 
@@ -50,13 +131,13 @@ This project focuses on "How can NYC better address heating and hot water compla
   - Output: temperature, time-series, and weekday plots.
 - `task1/task1_A/base_model.R`: Fits Poisson and negative binomial models to assess dispersion, weekday effects, time trends, and borough-temperature interactions.  
   - Output: model tests and a temperature residual diagnostic.
-- `task1/task1_B/file_name`: <span style="color:red;">Add the script name and purpose.</span>  
-  - Output: <span style="color:red;">Add the outputs.</span>
+- `task1/task1_B/regional_and_nonlinear.R`: Compares borough-specific temperature effects and nonlinear negative binomial models.
+  - Output: borough rate ratios, threshold estimates, model comparisons, and temperature-effect plots.
 
 **Task 2: Resolution speed**
 
-- `task2/file_name`: <span style="color:red;">Add the script name and purpose.</span>  
-  - Output: <span style="color:red;">Add the outputs.</span>
+- `task2/5291_Task2_Code.Rmd`: Compares closure times across boroughs using Kaplan-Meier, Cox, and ANCOVA models, with recent-volume and sensitivity analyses.
+  - Output: survival curves, hazard and time ratios, model diagnostics, and sensitivity comparisons.
 
 **Task 3: New-season data preparation**
 
@@ -103,7 +184,7 @@ This project focuses on "How can NYC better address heating and hot water compla
 - `task3/task3_B/new_season/run.R`: Evaluates logistic models and a seasonal baseline on new-season complaints.  
   - Output: closure probabilities, performance metrics, closure rates, distribution-shift summaries, and comparison plots.
 
-**Earlier standalone analyses**
+**Preliminary experiments**
 
 - `task3/Task3A_daily_volume/task3a_daily_count_prediction.R`: Runs a fixed-window daily-count prediction analysis.  
   - Output: predictions, error metrics, bootstrap comparisons, model effects, variable importance, and plots.

@@ -4,9 +4,15 @@ dir.create(".R-library", showWarnings = FALSE)
 
 # This script is both a package dependency manifest and a setup script.
 required_packages <- c(
+  # Data preparation and plotting
   "tidyverse", "lubridate", "dplyr", "tidyr", "readr", "stringr",
-  "ggplot2", "scales", "MASS", "car", "lmtest", "sandwich",
-  "survival", "randomForest", "ranger", "glmnet", "pROC"
+  "ggplot2", "scales",
+  # Statistical models and diagnostics
+  "MASS", "car", "lmtest", "sandwich", "survival",
+  # Prediction and evaluation, including preliminary experiments
+  "randomForest", "ranger", "glmnet", "pROC",
+  # Task 2 R Markdown rendering
+  "knitr", "rmarkdown"
 )
 
 install.packages(required_packages, repos = "https://cloud.r-project.org")
