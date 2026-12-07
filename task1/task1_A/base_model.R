@@ -3,7 +3,6 @@ project_root <- c(".", "..", "../..")[vapply(
   function(path) file.exists(file.path(path, "shared_data/daily_counts.rds")),
   logical(1)
 )][1]
-if (is.na(project_root)) stop("Run from Project/, task1/, or task1/task1_A/.")
 project_root <- normalizePath(project_root)
 .libPaths(c(file.path(project_root, ".R-library"), .libPaths()))
 output_dir <- file.path(project_root, "task1", "task1_A")
@@ -27,6 +26,26 @@ m2_poisson <- glm(
 dispersion <- sum(residuals(m2_poisson, type = "pearson")^2) /
   df.residual(m2_poisson)
 
+# Full NB GLM: use the same predictors and observations as the Poisson model.
+m2_nb <- MASS::glm.nb(
+  formula(m2_poisson),
+  data = daily,
+  link = log
+)
+
+poisson_nb_comparison <- data.frame(
+  Model = c("Full Poisson", "Full NB"),
+  N = c(nobs(m2_poisson), nobs(m2_nb)),
+  Residual_df = c(df.residual(m2_poisson), df.residual(m2_nb)),
+  Pearson_dispersion = c(
+    dispersion,
+    sum(residuals(m2_nb, type = "pearson")^2) / df.residual(m2_nb)
+  ),
+  LogLik = c(as.numeric(logLik(m2_poisson)), as.numeric(logLik(m2_nb))),
+  AIC = c(AIC(m2_poisson), AIC(m2_nb)),
+  Theta = c(NA_real_, m2_nb$theta)
+)
+
 # Negative binomial models: weekday, time trend, and temperature x borough
 m0_nb <- MASS::glm.nb(
   n_complaints ~ borough + temp10,
@@ -34,7 +53,6 @@ m0_nb <- MASS::glm.nb(
 )
 
 m1_nb <- update(m0_nb, . ~ . + dow)
-m2_nb <- update(m1_nb, . ~ . + day_index)
 m3_nb <- update(m2_nb, . ~ . + borough:temp10)
 
 # Nonlinearity diagnostic for the adjusted linear-temperature NB GLM:
@@ -95,6 +113,8 @@ interaction_test <- car::linearHypothesis(
 results <- list(
   "Poisson: Model 2" = summary(m2_poisson),
   "Poisson: Overdispersion" = c(Pearson_dispersion = dispersion),
+  "Negative binomial: Full GLM (same predictors as Poisson)" = summary(m2_nb),
+  "Overdispersion: Full Poisson versus full NB GLM" = poisson_nb_comparison,
 
   "Negative binomial: Base model" = summary(m0_nb),
   "Negative binomial: Model 1" = summary(m1_nb),

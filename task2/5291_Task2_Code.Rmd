@@ -1,0 +1,1301 @@
+---
+title: "5291 project - Task 2 with Recent Complaint Volume"
+author: "Maity Ma & Zihan Huang"
+params:
+  data_path: "complaints_full.rds"
+  daily_path: "daily_counts.rds"
+  analysis_cutoff: "2026-10-30 00:00:00"
+output:
+  pdf_document:
+    latex_engine: xelatex
+  html_document: default
+geometry: margin=0.72in
+fontsize: 10pt
+---
+
+# 3.1 Checking Data
+
+* Do recorded complaint closure times differ across NYC boroughs?
+
+We use the full cleaned dataset of 341,801 heating and hot-water complaints.
+The complaints were created from October 1, 2025 to May 31, 2026.
+The event is the closure recorded in the 311 system.
+For open complaints, we keep their observed follow-up time and treat them as
+right-censored.
+
+```{r load-data, message=FALSE}
+# Load the package
+library(survival)
+
+# Format small p-values for the results tables
+p_text <- function(p) {
+  format.pval(p, digits = 3, eps = 0.001)}
+
+# Load the cleaned data
+if (!file.exists(params$data_path)) {
+  stop(
+    "Cannot find ", params$data_path,
+    ". Keep complaints_full.rds in the same folder as this Rmd.",
+    call. = FALSE)}
+df <- as.data.frame(readRDS(params$data_path))
+
+# Check the sample size and variable names
+dim(df)
+names(df)
+```
+
+```{r set-factors}
+# Set Bronx as the reference borough
+boroughs <- c(
+  "BRONX", "BROOKLYN", "MANHATTAN",
+  "QUEENS", "STATEN ISLAND")
+df$borough <- factor(df$borough, levels = boroughs)
+
+# Set Monday as the reference day
+df$dow <- factor(
+  df$dow,
+  levels = c("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"))
+
+# Scale temperature per 10 degrees F and calendar time per 30 days
+df$temp10 <- (df$temp_mean - 40) / 10
+df$trend30 <- df$day_index / 30
+
+# Check the factor levels and borough distribution
+levels(df$borough)
+levels(df$dow)
+table(df$borough)
+```
+
+```{r check-records}
+# Check missing values, unique IDs and event coding
+required <- c("unique_key", "created_date", "created_day", "borough",
+              "time_days", "time_hours", "event", "temp10", "dow", "trend30")
+stopifnot(nrow(df) == 341801, !anyNA(df[required]),
+          !anyDuplicated(df$unique_key), all(df$time_days > 0),
+          all(df$event %in% 0:1),
+          all(!is.na(df$closed_date) == (df$event == 1)),
+          all(abs(df$time_hours / 24 - df$time_days) < 1e-8))
+```
+
+# 3.1 Checking Right-Censoring Time
+
+* Are the follow-up times consistent with the dates in the data?
+
+We use October 30, 2026 at 00:00 New York time as the administrative
+censoring cutoff. This matches the durations in the supplied December data.
+The original analysis file used November 2, 2026 at 20:39:30.
+The closure dates and event indicators agree across the two files.
+All observed closures occur before either cutoff.
+The download timestamp requires separate acquisition records.
+
+```{r check-censoring}
+# Infer the cutoff from the open complaints
+open <- df$event == 0
+implied <- as.numeric(df$created_date[open]) + 86400 * df$time_days[open]
+cutoff <- as.POSIXct(round(median(implied)), origin = "1970-01-01",
+                    tz = "America/New_York")
+
+# Check the saved follow-up times against the selected administrative cutoff
+selected_cutoff <- as.POSIXct(
+  params$analysis_cutoff,
+  format = "%Y-%m-%d %H:%M:%S",
+  tz = "America/New_York")
+stopifnot(
+  !is.na(selected_cutoff),
+  abs(as.numeric(cutoff) - as.numeric(selected_cutoff)) < 1)
+
+# Check the observed closure durations
+observed_days <- as.numeric(difftime(df$closed_date[!open],
+                                    df$created_date[!open], units = "days"))
+stopifnot(max(abs(implied - as.numeric(cutoff))) < 1,
+          all(abs(observed_days - df$time_days[!open]) < 1e-6),
+          all(df$closed_date[!open] <= cutoff), all(df$created_date <= cutoff))
+```
+
+```{r sample-summary}
+# Display the sample and inferred cutoff
+print(data.frame(Records = nrow(df), Closed = sum(!open),
+                      `Right censored` = sum(open),
+                      `Calculation cutoff` = format(cutoff, usetz = TRUE),
+                      check.names = FALSE))
+
+# Check the follow-up duration of right-censored complaints
+summary(df$time_days[open])
+
+# Verify that all open complaints have more than 90 days of follow-up
+stopifnot(all(df$time_days[open] > 90))
+```
+
+# 3.2 Kaplan-Meier Survival Analysis
+
+* How do complaint closure patterns differ across the five NYC boroughs?
+
+The KM curve shows the probability that a complaint is still open.
+A lower curve means that a larger proportion has closed.
+
+```{r KM}
+# Fit KM curves and display the selected closing percentages
+km_fit <- survfit(Surv(time_days, event == 1L) ~ borough, data = df)
+km_table <- summary(km_fit)$table
+km_days <- summary(km_fit, times = c(3, 7, 90))
+closed_pct <- matrix(100 * (1 - km_days$surv), nrow = 5, byrow = TRUE)
+```
+
+```{r KM-table}
+print(data.frame(
+  Borough = boroughs, N = as.integer(table(df$borough)),
+  Censored = as.integer(table(df$borough, df$event)[, "0"]),
+  `KM median hours` = round(24 * km_table[, "median"], 1),
+  `Censored (%)` = round(100 * as.integer(table(df$borough, df$event)[, "0"]) /
+    as.integer(table(df$borough)),2),
+  `Day 3 % closed` = round(closed_pct[, 1], 2),
+  `Day 7 % closed` = round(closed_pct[, 2], 2),
+  `Day 90 % closed` = round(closed_pct[, 3], 2), check.names = FALSE))
+```
+
+```{r km-plot, fig.width=8, fig.height=4.5}
+# Plot the first 14 days
+colors <- c("#285EA4", "#B64C2D", "#27756C", "#775499", "#757575")
+borough_labels <- c(
+  "Bronx", "Brooklyn", "Manhattan",
+  "Queens", "Staten Island")
+
+plot(
+  km_fit,
+  xlim = c(0, 14),
+  ylim = c(0, 1),
+  xaxt = "n",
+  col = colors,
+  lwd = 2,
+  conf.int = FALSE,
+  mark.time = FALSE,
+  xlab = "Elapsed days since complaint creation",
+  ylab = "Probability still administratively open",
+  main = "Kaplan-Meier Curves by Borough")
+axis(1, at = c(0, 1, 3, 7, 14))
+legend(
+  "topright",
+  legend = borough_labels,
+  col = colors,
+  lwd = 2,
+  bty = "n",
+  cex = 0.85)
+```
+
+```{r km-risk-table}
+# Calculate the number at risk at selected time points
+risk_times <- c(0, 1, 3, 7, 14)
+risk_summary <- summary(
+  km_fit,
+  times = risk_times,
+  extend = TRUE)
+
+risk_matrix <- matrix(
+  risk_summary$n.risk,
+  nrow = length(boroughs),
+  byrow = TRUE)
+
+risk_table <- data.frame(
+  Borough = borough_labels,
+  risk_matrix)
+
+colnames(risk_table) <- c(
+  "Borough",
+  paste("Day", risk_times))
+
+print(risk_table, row.names = FALSE)
+```
+
+By day 3, 86.25% of complaints had closed in the Bronx, compared with
+72.28% in Brooklyn and 71.19% in Queens. By day 7, Brooklyn and Queens
+had higher cumulative closing percentages than the Bronx.
+
+# 3.2 Log-Rank Test
+
+* Are the unadjusted survival curves different across boroughs?
+
+```{r logrank-test}
+# Compare all five KM curves
+logrank <- survdiff(Surv(time_days, event == 1L) ~ borough, data = df)
+logrank_df <- length(logrank$n) - 1L
+logrank_p <- pchisq(logrank$chisq, logrank_df, lower.tail = FALSE)
+print(data.frame(`Log-rank chi-square` = round(logrank$chisq, 2),
+                      df = logrank_df, p = p_text(logrank_p), check.names = FALSE))
+```
+
+The log-rank test gives p < 0.001. This test uses complaint-level independence.
+The crossing curves also suggest that the borough comparison changes during
+follow-up.
+
+# 3.3 Cox Model
+
+* After adjusting for temperature, weekday and calendar time, do closure
+hazards differ across NYC boroughs?
+
+We use Bronx and Monday as the reference groups. The model uses standard
+errors clustered by complaint creation date.
+
+```{r cox-model}
+# Fit the date-clustered Cox model
+cox_model <- coxph(Surv(time_days, event == 1L) ~ borough + temp10 + dow + trend30,
+                   data = df, ties = "efron", cluster = created_day, x = TRUE)
+```
+
+```{r cox-results}
+# Extract borough HRs and their date-clustered confidence intervals
+borough_hr <- function(model) {
+  b <- grep("^borough", names(coef(model)), value = TRUE)
+  ci <- confint(model)[b, , drop = FALSE]
+  data.frame(Borough = sub("^borough", "", b), HR = exp(coef(model)[b]),
+             Lower = exp(ci[, 1]), Upper = exp(ci[, 2]), row.names = NULL)}
+round_hr <- function(x) {
+  x[c("HR", "Lower", "Upper")] <- round(x[c("HR", "Lower", "Upper")], 3)
+  x}
+print(round_hr(borough_hr(cox_model)))
+```
+```{r cox-borough-test}
+# Identify all borough coefficients
+borough_terms <- grep(
+  "^borough",
+  names(coef(cox_model)),
+  value = TRUE)
+
+# Extract coefficients and clustered covariance matrix
+b <- coef(cox_model)[borough_terms]
+V <- vcov(cox_model)[
+  borough_terms,
+  borough_terms,
+  drop = FALSE]
+
+# Joint Wald chi-square test
+wald_stat <- drop(crossprod(b, solve(V, b)))
+wald_df <- length(b)
+
+# Display the overall borough test
+print(data.frame(
+  Test = "Overall borough effect",
+  Chi_square = round(wald_stat, 2),
+  df = wald_df,
+  P_value = p_text(
+    pchisq(wald_stat, wald_df, lower.tail = FALSE))))
+```
+
+The date-clustered Wald test indicates a significant overall association
+between borough and complaint closure hazard after adjusting for temperature,
+weekday, and calendar trend (χ²(4) = 190.78, p < 0.001).
+
+# 3.3 Proportional Hazards Assumption Test
+
+* Does the borough hazard ratio stay constant over follow-up time?
+
+A roughly horizontal Schoenfeld trend supports the PH assumption.
+The PH diagnostic uses the conventional score test.
+
+```{r ph-test}
+# Test the PH assumption
+ph_test <- cox.zph(cox_model, transform = "km")
+print(data.frame(Term = rownames(ph_test$table),
+                      `Chi-square` = round(ph_test$table[, "chisq"], 2),
+                      df = ph_test$table[, "df"], p = p_text(ph_test$table[, "p"]),
+                      check.names = FALSE))
+```
+
+```{r ph-plot, fig.width=7, fig.height=3.9}
+# Plot the borough term and the Brooklyn comparison
+ph_contrasts <- cox.zph(cox_model, transform = "km", terms = FALSE)
+par(mfrow = c(1, 2), mar = c(4.2, 4.2, 2.4, 0.8))
+plot(ph_test, var = "borough", resid = FALSE, xlab = "Follow-up time (days)",
+     ylab = "Term-level diagnostic", main = "Borough term")
+plot(ph_contrasts, var = "boroughBROOKLYN", resid = FALSE,
+     xlab = "Follow-up time (days)", ylab = "Log hazard ratio",
+     main = "Brooklyn vs Bronx")
+abline(h = coef(cox_model)["boroughBROOKLYN"], lty = 3, col = "#B64C2D")
+```
+
+The tests and plots show that borough associations change over time.
+The whole-period HRs provide overall summaries. We examine separate
+follow-up intervals to describe the time pattern.
+
+# 3.3 Piecewise Cox Model
+
+* How do borough comparisons change during the first week?
+
+We use the intervals (0, 1], (1, 3], (3, 7] and after day 7.
+Each HR compares complaints still open and observed at that time.
+
+```{r split-followup}
+# Split follow-up at days 1, 3 and 7
+intervals <- c("0-1 days", "1-3 days", "3-7 days", "After day 7")
+split_data <- survSplit(Surv(time_days, event) ~ ., data = df[required],
+                       cut = c(1, 3, 7), episode = "interval")
+split_data$interval <- factor(split_data$interval, labels = intervals)
+
+# Identify censoring at the original end of observation
+original_stop <- df$time_days[match(split_data$unique_key, df$unique_key)]
+split_data$terminal_censor <- split_data$event == 0 &
+                              split_data$time_days == original_stop
+stopifnot(sum(split_data$event) == sum(df$event),
+          sum(split_data$terminal_censor) == sum(open),
+          all(split_data$time_days > split_data$tstart))
+```
+
+```{r piecewise-models}
+# Create a list to store the interval-specific Cox models
+piece_models <- setNames(
+  vector("list", length(intervals)),
+  intervals)
+
+# Fit a separate Cox model for each interval
+for (period in intervals) {
+  # Select records belonging to the current interval
+  part <- split_data[split_data$interval == period, ]
+
+  # Fit the date-clustered Cox model
+  piece_models[[period]] <- coxph(
+    Surv(tstart, time_days, event == 1L) ~
+      borough + temp10 + dow + trend30,
+    data = part,
+    ties = "efron",
+    cluster = created_day,
+    x = FALSE,
+    y = FALSE)
+
+  # Release temporary data
+  rm(part)}
+
+gc(verbose = FALSE)
+
+# Extract borough HRs for each interval
+piece_hr <- lapply(piece_models, borough_hr)
+
+# Combine first-week results
+first_week <- do.call(rbind, lapply(intervals[1:3], function(period) {
+  cbind(Interval = period, piece_hr[[period]])}))
+print(round_hr(first_week))
+```
+
+```{r piecewise-plot, fig.width=7, fig.height=3.6}
+# Plot first-week HRs and confidence intervals
+par(mar = c(4, 4.8, 2, 0.8))
+plot(
+  NA,
+  xlim = c(0.65, 3.35),
+  ylim = range(c(1, first_week$Lower, first_week$Upper)),
+  xaxt = "n",
+  xlab = "Follow-up interval (days)",
+  ylab = "Closure hazard ratio vs Bronx",
+  main = "Full-cohort base model")
+axis(1, at = 1:3, labels = c("0-1", "1-3", "3-7"))
+abline(h = 1, lty = 2, col = "gray55")
+
+for (j in seq_along(boroughs[-1])) {
+  z <- first_week[
+    first_week$Borough == boroughs[j + 1], ]
+  z <- z[match(intervals[1:3], z$Interval), ]
+  at <- 1:3 + (j - 2.5) * 0.10
+  segments(
+    at, z$Lower,
+    at, z$Upper,
+    col = colors[j + 1],
+    lwd = 1.5)
+  points(
+    at, z$HR,
+    col = colors[j + 1],
+    pch = 19)}
+
+legend(
+  "topleft",
+  borough_labels[-1],
+  col = colors[-1],
+  pch = 19,
+  bty = "n",
+  cex = 0.75)
+```
+
+Brooklyn and Queens have lower closure hazards than the Bronx in the first
+two intervals and higher hazards from day 3 to day 7. These comparisons
+apply to the complaints still in the risk set.
+
+## After Day 7
+
+* How much information supports the late-interval estimates?
+
+```{r late-interval}
+# Select complaints remaining at risk after day 7
+late <- split_data[split_data$interval == "After day 7",]
+
+# Check late risk sets, closures and end-of-observation censoring
+late_counts <- data.frame(
+  Borough = boroughs,
+  `At risk at day 7` = as.integer(table(late$borough)),
+  Closures = as.integer(tapply(late$event, late$borough, sum)),
+  `End-of-observation censoring` = as.integer(tapply(late$terminal_censor,
+                                                     late$borough, sum)),
+  check.names = FALSE)
+
+print(late_counts)
+print(round_hr(piece_hr[["After day 7"]]))
+```
+
+There are 621 closures after day 7. Staten Island has only 1 closure among
+29 complaints entering this interval. Its HR has a wide confidence interval,
+so we interpret the late estimates cautiously.
+
+# 3.4 Linear Modeling
+
+* Among complaints with an observed closure, do closing times differ across
+boroughs after adjustment?
+
+The linear models use the 330,652 complaints with observed closures.
+Exponentiating a borough coefficient gives a geometric mean time ratio.
+The results describe this observed-closure group.
+
+```{r closed-data}
+# Keep observed closures and calculate log time in days
+closed <- df[df$event == 1L, ]
+closed$log_days <- log(closed$time_days)
+```
+
+```{r linear-models}
+# Fit the unadjusted, main-effects and temperature-interaction models
+lm_unadjusted <- lm(log_days ~ borough, data = closed)
+lm_adjusted <- lm(log_days ~ borough + temp10 + dow + trend30, data = closed)
+lm_reduced <- update(lm_adjusted, . ~ . - borough)
+lm_interaction <- update(lm_adjusted, . ~ . + borough:temp10)
+stopifnot(identical(rownames(model.frame(lm_adjusted)),
+                   rownames(model.frame(lm_interaction))))
+```
+
+```{r clustered-covariance}
+# Calculate the HC1 covariance with clustering by creation date
+# The correction accounts for the number of clusters and fitted coefficients
+date_vcov <- function(model, day) {
+  X <- model.matrix(model)
+  scores <- rowsum(X * residuals(model), day, reorder = FALSE)
+  G <- nrow(scores)
+  bread <- solve(crossprod(X))
+  G / (G - 1) * (nrow(X) - 1) / (nrow(X) - ncol(X)) *
+    bread %*% crossprod(scores) %*% bread}
+```
+
+```{r time-ratios}
+# Display geometric mean time ratios
+# Use a t critical value with the number of creation dates minus one
+ratio_table <- function(model, day, V = NULL) {
+  # Calculate covariance only when needed
+  if (is.null(V)) {V <- date_vcov(model, day)}
+  b <- coef(model)[grepl("^borough", names(coef(model)))]
+  margin <- qt(
+    0.975, length(unique(day)) - 1) * sqrt(diag(V)[names(b)])
+  data.frame(
+    Borough = sub("^borough", "", names(b)),
+    Ratio = round(exp(b), 3),
+    Lower = round(exp(b - margin), 3),
+    Upper = round(exp(b + margin), 3))}
+
+# Calculate the covariance matrix once
+V_adjusted <- date_vcov(lm_adjusted, closed$created_day)
+
+# Calculate adjusted time ratios
+ratios <- ratio_table(
+  lm_adjusted,
+  closed$created_day,
+  V = V_adjusted)
+
+print(cbind(
+  ratios[1],
+  Unadjusted = round(exp(coef(lm_unadjusted)[-1]), 3),
+  ratios[-1]))
+```
+In the main-effects model, Brooklyn has an adjusted time ratio of 1.372
+relative to the Bronx. This corresponds to about 37% longer geometric mean
+closing time among observed closures.
+
+```{r time-ratio-plot, fig.width=7, fig.height=4}
+# Plot adjusted geometric mean time ratios and 95% CIs
+par(mar = c(4.5, 8, 2.5, 1))
+y_pos <- 4:1
+plot(
+  ratios$Ratio,
+  y_pos,
+  xlim = range(c(1, ratios$Lower, ratios$Upper)),
+  ylim = c(0.5, 4.5),
+  yaxt = "n",
+  pch = 19,
+  col = colors[-1],
+  xlab = "Adjusted geometric mean time ratio",
+  ylab = "",
+  main = "Adjusted Closure Time Ratios vs Bronx")
+
+# Add borough labels
+axis(2, at = y_pos, labels = borough_labels[-1], las = 1)
+
+# Reference line: equal geometric mean closure time
+abline(v = 1, lty = 2, col = "gray55")
+
+# Add 95% confidence intervals
+segments(
+  ratios$Lower, y_pos,
+  ratios$Upper, y_pos,
+  col = colors[-1],
+  lwd = 2)
+par(mar = c(5, 4, 4, 2) + 0.1)
+```
+
+# 3.4 ANCOVA and Temperature Interaction
+
+* Do borough differences remain after adjustment?
+
+* Does the association with temperature differ across boroughs?
+
+```{r ancova-tests}
+# Compare the conventional partial F tests with date-clustered Wald F tests
+cluster_F <- function(model, terms, day, V = NULL) {
+  if (is.null(V)) {V <- date_vcov(model, day)}
+  b <- coef(model)[terms]
+  V <- V[terms, terms, drop = FALSE]
+  drop(crossprod(b, solve(V, b))) / length(b)}
+
+# Reuse the covariance matrix of the adjusted model
+F_values <- c(
+  cluster_F(
+    lm_adjusted,
+    grep("^borough", names(coef(lm_adjusted))),
+    closed$created_day,
+    V = V_adjusted),
+  cluster_F(
+    lm_interaction,
+    grep(":", names(coef(lm_interaction))),
+    closed$created_day))
+
+G <- length(unique(closed$created_day))
+
+print(data.frame(
+  Test = c("Add borough", "Add borough by temperature"),
+  `Conventional partial F` = round(
+    c(anova(lm_reduced, lm_adjusted)$F[2],
+      anova(lm_adjusted, lm_interaction)$F[2]), 2),
+  `Date-clustered F` = round(F_values, 2),
+  df1 = 4L,
+  df2 = G - 1L,
+  `Clustered p` = p_text(
+    pf(F_values, 4, G - 1, lower.tail = FALSE)),
+  check.names = FALSE))
+```
+
+The date-clustered borough test gives F(4, 242) = 56.48.
+The temperature-interaction test gives F(4, 242) = 22.38.
+Both have p < 0.001. The interaction suggests that the temperature slopes
+vary across boroughs. The time ratios above summarize the common-slope
+main-effects model.
+
+```{r temperature-slopes}
+# Extract coefficients from the interaction model
+interaction_coef <- coef(lm_interaction)
+
+# Bronx is the reference borough
+temp_slopes <- rep(
+  unname(interaction_coef["temp10"]),
+  length(boroughs))
+
+# Add the borough-specific interaction coefficients
+for (j in 2:length(boroughs)) {
+  term <- paste0("borough", boroughs[j], ":temp10")
+  temp_slopes[j] <- temp_slopes[j] +
+    interaction_coef[term]}
+
+# Display borough-specific temperature effects
+temperature_effects <- data.frame(
+  Borough = borough_labels,
+  Log_time_slope = round(temp_slopes, 4),
+  Time_ratio_per_10F = round(exp(temp_slopes), 4),
+  Percent_change_per_10F = round(
+    100 * (exp(temp_slopes) - 1), 2))
+
+print(temperature_effects, row.names = FALSE)
+```
+Higher temperatures were associated with shorter geometric mean
+closure times across all five boroughs among closed complaints.
+The estimated reductions per 10°F increase were largest in Brooklyn (17.53%)
+and Queens (17.26%) and smallest in Staten Island (7.59%).
+
+```{r temperature-interaction-plot, fig.width=7, fig.height=5}
+# Use the common observed temperature range
+temp_min <- max(tapply(closed$temp_mean, closed$borough, min))
+temp_max <- min(tapply(closed$temp_mean, closed$borough, max))
+temp_grid <- seq(temp_min, temp_max, length.out = 100)
+
+# Create prediction data for each borough
+# Hold weekday and calendar time fixed
+prediction_data <- expand.grid(
+  temp_mean = temp_grid,
+  borough = boroughs)
+
+prediction_data$borough <- factor(
+  prediction_data$borough,
+  levels = boroughs)
+
+prediction_data$temp10 <- (prediction_data$temp_mean - 40) / 10
+prediction_data$dow <- factor("Mon", levels = levels(closed$dow))
+prediction_data$trend30 <- median(closed$trend30)
+
+# Predict log closure time using the interaction model
+prediction_data$predicted_log_days <- predict(
+  lm_interaction,
+  newdata = prediction_data)
+
+# Convert predicted log days to geometric mean hours
+prediction_data$predicted_hours <-
+  24 * exp(prediction_data$predicted_log_days)
+
+# Create the interaction plot
+par(mar = c(4.5, 4.8, 2.5, 1))
+
+plot(
+  NA,
+  xlim = range(temp_grid),
+  ylim = range(prediction_data$predicted_hours),
+  xlab = "Mean temperature on creation day (F)",
+  ylab = "Predicted geometric mean closure time (hours)",
+  main = "Borough by Temperature Interaction")
+
+# Plot a separate prediction curve for each borough
+for (j in seq_along(boroughs)) {
+  part <- subset(
+    prediction_data,
+    borough == boroughs[j])
+  lines(
+    part$temp_mean,
+    part$predicted_hours,
+    col = colors[j],
+    lwd = 2)}
+
+legend(
+  "topright",
+  legend = borough_labels,
+  col = colors,
+  lwd = 2,
+  bty = "n",
+  cex = 0.85)
+
+par(mar = c(5, 4, 4, 2) + 0.1)
+```
+
+# 3.4 Linear Model Diagnostics
+
+* What do the residual plots show about the main-effects model?
+
+```{r linear-diagnostics, fig.width=7, fig.height=3.6}
+# Use a fixed residual sample for the diagnostic plots
+set.seed(2026)
+i <- sample.int(nrow(closed), 4000)
+par(mfrow = c(1, 2), mar = c(4, 4, 2, 0.8))
+plot(fitted(lm_adjusted)[i], residuals(lm_adjusted)[i], pch = ".",
+     xlab = "Fitted log days", ylab = "Residuals", main = "Residuals vs fitted")
+abline(h = 0, lty = 2)
+qqnorm(residuals(lm_adjusted)[i], pch = ".", main = "Normal Q-Q")
+qqline(residuals(lm_adjusted)[i], col = "#B64C2D")
+```
+The residual plots show a pronounced lower-tail departure
+from normality and uneven residual spread across fitted values.
+
+
+The regression estimates describe complaints with observed
+closures and may be affected by selection from right-censoring.
+
+# 3.5 Additional Adjustment for Recent Complaint Volume
+
+* Do the borough comparisons change after adjusting for recent complaint arrivals?
+
+We add the previous day's complaint count in the borough and the mean of the
+preceding seven citywide daily counts. Both use log(1 + count).
+These measure recent demand at complaint creation.
+Outstanding cases and staffing levels would require additional data.
+
+```{r read-daily-data}
+# Read the supplied borough-day data
+if (!file.exists(params$daily_path)) {
+  stop("Cannot find ", params$daily_path, call. = FALSE)}
+daily <- as.data.frame(readRDS(params$daily_path))
+daily_required <- c(
+  "borough", "created_day", "n_complaints", "n_lag1", "city_n_lag7_mean")
+stopifnot(all(daily_required %in% names(daily)))
+daily <- daily[order(daily$borough, daily$created_day), ]
+daily_key <- paste(daily$borough, daily$created_day)
+
+# Check the complete borough-day calendar
+study_days <- seq(min(df$created_day), max(df$created_day), by = "day")
+expected_grid <- expand.grid(
+  borough = boroughs, created_day = study_days, stringsAsFactors = FALSE)
+stopifnot(
+  !anyDuplicated(daily_key),
+  setequal(daily_key, paste(expected_grid$borough, expected_grid$created_day)),
+  nrow(daily) == length(boroughs) * length(study_days))
+```
+
+```{r verify-lag-values}
+# Independently check the counts using the complaint-level data
+observed_counts <- aggregate(
+  unique_key ~ borough + created_day, data = df, FUN = length)
+count_index <- match(
+  daily_key, paste(observed_counts$borough, observed_counts$created_day))
+expected_counts <- observed_counts$unique_key[count_index]
+expected_counts[is.na(count_index)] <- 0L
+stopifnot(identical(as.integer(daily$n_complaints), as.integer(expected_counts)))
+
+# Recalculate the prior-day and prior-seven-day variables
+previous_mean <- function(x, days = 7L) {
+  vapply(seq_along(x), function(i) {
+    if (i <= days) return(NA_real_)
+    mean(x[(i - days):(i - 1L)])}, numeric(1))}
+expected_lag1 <- ave(
+  daily$n_complaints, daily$borough,
+  FUN = function(x) c(NA_real_, head(x, -1L)))
+city_counts <- aggregate(
+  n_complaints ~ created_day, data = daily, FUN = sum)
+city_counts <- city_counts[order(city_counts$created_day), ]
+expected_city_mean <- previous_mean(city_counts$n_complaints)
+expected_city_mean <- expected_city_mean[
+  match(daily$created_day, city_counts$created_day)]
+stopifnot(
+  isTRUE(all.equal(as.numeric(daily$n_lag1), as.numeric(expected_lag1))),
+  isTRUE(all.equal(as.numeric(daily$city_n_lag7_mean),
+                  as.numeric(expected_city_mean))))
+```
+
+```{r join-lags-and-check-sample}
+# Join the lag variables and show which complaints lack prior history
+lag_data <- df
+daily_index <- match(
+  paste(lag_data$borough, lag_data$created_day), daily_key)
+stopifnot(!anyNA(daily_index))
+
+lag_data$n_lag1 <- daily$n_lag1[daily_index]
+lag_data$city_n_lag7_mean <- daily$city_n_lag7_mean[daily_index]
+lag_data$log_n_lag1 <- log1p(lag_data$n_lag1)
+lag_data$log_city_n_lag7_mean <- log1p(lag_data$city_n_lag7_mean)
+lag_complete <- complete.cases(
+  lag_data[c("log_n_lag1", "log_city_n_lag7_mean")])
+
+# Summarize the full and lag-complete samples
+lag_flow <- data.frame(
+  Sample = c(
+    "Full cohort",
+    "Excluded records",
+    "Lag-complete cohort"),
+  Records = c(
+    nrow(lag_data),
+    sum(!lag_complete),
+    sum(lag_complete)),
+  Closed = c(
+    sum(lag_data$event),
+    sum(lag_data$event[!lag_complete]),
+    sum(lag_data$event[lag_complete])),
+  Censored = c(
+    sum(lag_data$event == 0),
+    sum(lag_data$event[!lag_complete] == 0),
+    sum(lag_data$event[lag_complete] == 0)))
+
+print(lag_flow)
+print(aggregate(
+  cbind(Excluded = as.integer(!lag_complete),
+        Included = as.integer(lag_complete)) ~ borough,
+  data = lag_data, FUN = sum))
+lag_data <- lag_data[lag_complete, ]
+lag_closed <- subset(lag_data, event == 1L)
+lag_closed$log_days <- log(lag_closed$time_days)
+```
+
+The first seven study days lack a complete prior-seven-day history.
+This excludes 1,287 complaints, leaving 340,514 for the extension.
+We refit the base model on this same subset before adding the lag variables.
+
+```{r matched-and-lag-models}
+# Fit the base and extended models on the same records
+cox_matched <- update(cox_model, data = lag_data, x = FALSE)
+cox_lag <- update(
+  cox_matched, . ~ . + log_n_lag1 + log_city_n_lag7_mean, x = TRUE)
+
+lm_matched <- update(lm_adjusted, data = lag_closed)
+lm_lag <- update(
+  lm_matched, . ~ . + log_n_lag1 + log_city_n_lag7_mean)
+
+# Calculate covariance matrices once
+V_matched <- date_vcov(
+  lm_matched,
+  lag_closed$created_day)
+
+V_lag <- date_vcov(
+  lm_lag,
+  lag_closed$created_day)
+
+# Store time ratios for later comparisons
+matched_ratios <- ratio_table(
+  lm_matched,
+  lag_closed$created_day,
+  V = V_matched)
+
+lag_ratios <- ratio_table(
+  lm_lag,
+  lag_closed$created_day,
+  V = V_lag)
+
+# Use normal critical values for Cox and t(G-1) for the linear model
+effect_table <- function(model, covariance = vcov(model), degrees = Inf) {
+  coefficients <- coef(model)
+  standard_errors <- sqrt(diag(covariance))
+  critical_value <- qt(0.975, df = degrees)
+  data.frame(
+    Term = names(coefficients),
+    Ratio = exp(coefficients),
+    Lower = exp(coefficients - critical_value * standard_errors),
+    Upper = exp(coefficients + critical_value * standard_errors),
+    P_value = 2 * pt(-abs(coefficients / standard_errors), df = degrees),
+    row.names = NULL)}
+
+cox_lag_effects <- effect_table(cox_lag)
+lm_lag_effects <- effect_table(
+  lm_lag,
+  covariance = V_lag,
+  degrees = length(unique(lag_closed$created_day)) - 1L)
+
+# Extract results once for each model
+hr_full <- borough_hr(cox_model)
+hr_matched <- borough_hr(cox_matched)
+hr_lag <- borough_hr(cox_lag)
+
+# Compare model results
+lag_cox_comparison <- data.frame(
+  Borough = boroughs[-1],
+  Full_cohort_HR = hr_full$HR,
+  Same_sample_base_HR = hr_matched$HR,
+  Base_Lower = hr_matched$Lower,
+  Base_Upper = hr_matched$Upper,
+  Lag_adjusted_HR = hr_lag$HR,
+  Lower = hr_lag$Lower,
+  Upper = hr_lag$Upper)
+
+# Compare the previously calculated time ratios
+lag_linear_comparison <- data.frame(
+  Borough = boroughs[-1],
+  Full_cohort_ratio = ratios$Ratio,
+  Same_sample_base_ratio = matched_ratios$Ratio,
+  Lag_adjusted_ratio = lag_ratios$Ratio,
+  Lower = lag_ratios$Lower,
+  Upper = lag_ratios$Upper)
+
+print(lag_cox_comparison, digits = 4, row.names = FALSE)
+print(lag_linear_comparison, digits = 4, row.names = FALSE)
+```
+
+```{r lag-controls-and-overlap}
+# Display the associations with the two new controls
+print(subset(cox_lag_effects, grepl("^log_", Term)), digits = 4)
+print(subset(lm_lag_effects, grepl("^log_", Term)), digits = 4)
+
+# Examine the prior-day count distribution in each borough
+lag_distribution <- data.frame(
+  Borough = boroughs,
+  do.call(rbind, lapply(boroughs, function(name) {
+    quantile(
+      lag_data$n_lag1[lag_data$borough == name],
+      probs = c(0, 0.25, 0.5, 0.75, 1))})),
+  check.names = FALSE)
+names(lag_distribution) <- c("Borough", "Min", "Q1", "Median", "Q3", "Max")
+print(lag_distribution)
+print(c(Log_control_correlation = cor(
+  lag_data$log_n_lag1, lag_data$log_city_n_lag7_mean)))
+```
+
+```{r common-support}
+# Check the observed common support between Bronx and Staten Island
+bronx_range <- range(lag_data$n_lag1[lag_data$borough == "BRONX"])
+staten_range <- range(lag_data$n_lag1[lag_data$borough == "STATEN ISLAND"])
+common_support <- c(
+  Lower = max(bronx_range[1], staten_range[1]),
+  Upper = min(bronx_range[2], staten_range[2]))
+print(common_support)
+```
+
+For a log(1 + count) variable, exp(coefficient) corresponds to multiplying
+count + 1 by e. A doubling of count + 1 has a ratio of 2^coefficient.
+The controls describe demand at complaint creation. Demand may change during
+the subsequent follow-up.
+
+Staten Island and the Bronx have substantially different prior-day count
+distributions. Interpret the change in Staten Island's coefficient together
+with this limited overlap and the assumed common log-count slope.
+
+```{r complaint-volume-plot, fig.width=8, fig.height=4.5}
+# Compare prior-day complaint volume distributions
+par(mar = c(4.5, 8, 2.5, 1))
+boxplot(
+  n_lag1 ~ factor(borough, levels = rev(boroughs)),
+  data = lag_data,
+  names = rev(borough_labels),
+  col = rev(colors),
+  horizontal = TRUE,
+  outline = FALSE,
+  las = 1,
+  xaxt = "n",
+  xlab = "Prior-day borough complaint count",
+  ylab = "",
+  main = "Recent Complaint Volume by Borough")
+
+# Add x-axis ticks
+axis(1, at = seq(0, 1500, by = 250))
+
+# Mark the observed range overlap
+abline(
+  v = common_support,
+  lty = 2,
+  col = "gray40")
+legend(
+  "topright",
+  legend = "Bronx-SI overlap (35-88)",
+  lty = 2,
+  col = "gray40",
+  bty = "n",
+  cex = 0.8)
+par(mar = c(5, 4, 4, 2) + 0.1)
+```
+
+Prior-day complaint volume differed substantially across boroughs, particularly
+between the Bronx and Staten Island. Their limited covariate overlap suggests
+that the lag-adjusted borough comparisons should be interpreted with caution.
+
+```{r lag-ph-and-piecewise}
+# Recheck PH after adding the controls
+ph_lag <- cox.zph(cox_lag, transform = "km")
+print(data.frame(
+  Term = rownames(ph_lag$table),
+  `Chi-square` = round(ph_lag$table[, "chisq"], 2),
+  df = ph_lag$table[, "df"],
+  p = p_text(ph_lag$table[, "p"]),
+  check.names = FALSE,
+  row.names = NULL))
+
+# Join the same creation-day controls to the split follow-up records
+lag_row <- match(split_data$unique_key, lag_data$unique_key)
+lag_split <- split_data[!is.na(lag_row), ]
+lag_row <- lag_row[!is.na(lag_row)]
+lag_split$log_n_lag1 <- lag_data$log_n_lag1[lag_row]
+lag_split$log_city_n_lag7_mean <- lag_data$log_city_n_lag7_mean[lag_row]
+
+# Create lists to store the interval-specific models
+lag_piece_models <- setNames(
+  vector("list", length(intervals)),
+  intervals)
+
+matched_piece_models <- setNames(
+  vector("list", length(intervals)),
+  intervals)
+
+# Fit both models using the same interval-specific sample
+for (period in intervals) {
+  # Select records for the current interval
+  part <- lag_split[lag_split$interval == period, ]
+
+  # Same-sample base model
+  matched_piece_models[[period]] <- coxph(
+    Surv(tstart, time_days, event == 1L) ~
+      borough + temp10 + dow + trend30,
+    data = part,
+    ties = "efron",
+    cluster = created_day,
+    x = FALSE,
+    y = FALSE)
+
+  # Extended model with recent complaint volume
+  lag_piece_models[[period]] <- coxph(
+    Surv(tstart, time_days, event == 1L) ~
+      borough + temp10 + dow + trend30 +
+      log_n_lag1 + log_city_n_lag7_mean,
+    data = part,
+    ties = "efron",
+    cluster = created_day,
+    x = FALSE,
+    y = FALSE)
+
+  # Release temporary data
+  rm(part)}
+gc(verbose = FALSE)
+
+lag_piece_comparison <- do.call(
+  rbind,
+  lapply(intervals, function(period) {
+    base <- borough_hr(matched_piece_models[[period]])
+    adjusted <- borough_hr(lag_piece_models[[period]])
+    data.frame(
+      Interval = period,
+      Borough = base$Borough,
+      Same_sample_base_HR = base$HR,
+      Base_Lower = base$Lower,
+      Base_Upper = base$Upper,
+      Lag_adjusted_HR = adjusted$HR,
+      Lower = adjusted$Lower,
+      Upper = adjusted$Upper)}))
+
+print(lag_piece_comparison, digits = 4, row.names = FALSE)
+
+# Release temporary split datasets
+rm(lag_split, lag_row)
+gc(verbose = FALSE)
+```
+
+```{r piecewise-comparison-plot, fig.width=9, fig.height=4}
+# Select first-week results
+plot_data <- subset(
+  lag_piece_comparison,
+  Interval %in% intervals[1:3])
+
+# Same-sample base model
+base_plot <- data.frame(
+  Interval = plot_data$Interval,
+  Borough = plot_data$Borough,
+  HR = plot_data$Same_sample_base_HR,
+  Lower = plot_data$Base_Lower,
+  Upper = plot_data$Base_Upper)
+
+# Lag-adjusted model
+lag_plot <- data.frame(
+  Interval = plot_data$Interval,
+  Borough = plot_data$Borough,
+  HR = plot_data$Lag_adjusted_HR,
+  Lower = plot_data$Lower,
+  Upper = plot_data$Upper)
+
+# Use a common y-axis range
+y_limits <- range(
+  c(1,
+    base_plot$Lower,
+    base_plot$Upper,
+    lag_plot$Lower,
+    lag_plot$Upper))
+
+# Function for plotting interval-specific HRs
+plot_piecewise <- function(results, title) {
+  plot(
+    NA,
+    xlim = c(0.65, 3.35),
+    ylim = y_limits,
+    xaxt = "n",
+    xlab = "Follow-up interval (days)",
+    ylab = "Closure hazard ratio vs Bronx",
+    main = title)
+  axis(1, at = 1:3, labels = c("0-1", "1-3", "3-7"))
+  abline(h = 1, lty = 2, col = "gray55")
+  
+  for (j in seq_along(boroughs[-1])) {
+    z <- results[
+      results$Borough == boroughs[j + 1],]
+
+    # Ensure intervals appear in the correct order
+    z <- z[match(intervals[1:3], z$Interval), ]
+    at <- 1:3 + (j - 2.5) * 0.10
+    segments(
+      at, z$Lower,
+      at, z$Upper,
+      col = colors[j + 1],
+      lwd = 1.5)
+    points(at, z$HR, col = colors[j + 1], pch = 19)}}
+
+# Plot both models side by side
+par(mfrow = c(1, 2), mar = c(4, 4.5, 2.5, 1))
+plot_piecewise(base_plot, "Same-sample base model")
+legend(
+  "topleft",
+  borough_labels[-1],
+  col = colors[-1],
+  pch = 19,
+  bty = "n",
+  cex = 0.75)
+plot_piecewise(lag_plot, "Lag-adjusted model")
+par(mfrow = c(1, 1))
+```
+
+The extended model still has evidence of non-proportional hazards.
+The interval-specific models continue to describe the time pattern.
+Interpret late-interval estimates alongside the small number of events.
+
+```{r lag-ancova-and-separate-controls}
+# Test the borough and temperature-interaction terms in the extended linear model
+lm_lag_interaction <- update(lm_lag, . ~ . + borough:temp10)
+lag_date_count <- length(unique(lag_closed$created_day))
+lag_wald <- c(
+  cluster_F(
+    lm_lag,
+    grep("^borough", names(coef(lm_lag))),
+    lag_closed$created_day,
+    V = V_lag),
+  cluster_F(
+    lm_lag_interaction,
+    grep(":", names(coef(lm_lag_interaction))),
+    lag_closed$created_day))
+
+print(data.frame(
+  Test = c("Borough", "Borough by temperature"),
+  F = lag_wald, df1 = 4L, df2 = lag_date_count - 1L,
+  P_value = pf(lag_wald, 4L, lag_date_count - 1L, lower.tail = FALSE)))
+
+# Check sensitivity to including each control separately
+cox_borough_lag <- update(cox_matched, . ~ . + log_n_lag1,
+                          x = FALSE, y = FALSE)
+cox_city_lag <- update(cox_matched, . ~ . + log_city_n_lag7_mean,
+                       x = FALSE, y = FALSE)
+separate_control_comparison <- data.frame(
+  Borough = boroughs[-1],
+  Same_sample_base = borough_hr(cox_matched)$HR,
+  Borough_lag_only = borough_hr(cox_borough_lag)$HR,
+  City_lag_only = borough_hr(cox_city_lag)$HR,
+  Both_lags = borough_hr(cox_lag)$HR)
+print(separate_control_comparison, digits = 4, row.names = FALSE)
+```
+
+# 3.6 Sensitivity Analysis
+
+* Do the borough comparisons change when follow-up and closing-time limits
+change?
+
+For Cox, we keep all complaints and end follow-up at day 30.
+For ANCOVA, we keep observed closures between 1 hour and 90 days, inclusive.
+
+```{r cox-sensitivity}
+# Right-censor complaints still open at day 30
+df$time30 <- pmin(df$time_days, 30)
+df$event30 <- df$event == 1L & df$time_days <= 30
+cox30 <- coxph(Surv(time30, event30) ~ borough + temp10 + dow + trend30,
+               data = df, ties = "efron", cluster = created_day, 
+               x = FALSE, y = FALSE)
+```
+
+```{r linear-sensitivity}
+# Restrict the observed-closure group to 1 hour through 90 days
+limited <- subset(closed, time_hours >= 1 & time_days <= 90)
+lm_limited <- update(lm_adjusted, data = limited)
+```
+
+```{r compare-sensitivity}
+# Calculate restricted time ratios once
+limited_ratios <- ratio_table(
+  lm_limited,
+  limited$created_day)
+
+# Store the 30-day Cox results
+hr_30 <- borough_hr(cox30)
+
+# Compare original and sensitivity estimates
+print(data.frame(
+  Borough = boroughs[-1],
+  `Whole-period Cox HR` = round(hr_full$HR, 4),
+  `30-day Cox HR` = round(hr_30$HR, 4),
+  `ANCOVA ratio, all closures` = ratios$Ratio,
+  `ANCOVA ratio, restricted` = limited_ratios$Ratio,
+  check.names = FALSE))
+```
+
+```{r sensitivity-samples}
+# Display the sample size and events for each analysis
+print(data.frame(Analysis = c("Whole-period Cox", "30-day Cox",
+                                  "All observed closures", "Restricted observed closures"),
+  Records = c(nrow(df), nrow(df), nrow(closed), nrow(limited)),
+  Events = c(sum(df$event), sum(df$event30), nrow(closed), nrow(limited))))
+```
+
+For Brooklyn versus the Bronx, the Cox HR changes from 0.7687 to 0.7686.
+The ANCOVA time ratio changes from 1.372 to 1.360.
+The two checks give similar estimates for this comparison.
+The PH limitation still applies to the whole-period Cox model.
+
+## Sensitivity Checks for the Extended Models
+
+```{r lag-sensitivity}
+# Apply the same restrictions to the lag-complete sample
+lag_sens <- lag_data
+lag_sens$time30 <- pmin(lag_sens$time_days, 30)
+lag_sens$event30 <- lag_sens$event == 1L & lag_sens$time_days <= 30
+
+cox_matched30 <- update(
+  cox_matched, Surv(time30, event30) ~ ., data = lag_sens, 
+  x = FALSE, y = FALSE)
+cox_lag30 <- update(
+  cox_lag, Surv(time30, event30) ~ ., data = lag_sens,
+  x = FALSE, y = FALSE)
+
+lag_limited <- subset(lag_closed, time_hours >= 1 & time_days <= 90)
+lm_matched_limited <- update(lm_matched, data = lag_limited)
+lm_lag_limited <- update(lm_lag, data = lag_limited)
+lag_sensitivity <- data.frame(
+  Borough = boroughs[-1],
+  Base_HR = borough_hr(cox_matched)$HR,
+  Base_HR_30d = borough_hr(cox_matched30)$HR,
+  Lag_HR = borough_hr(cox_lag)$HR,
+  Lag_HR_30d = borough_hr(cox_lag30)$HR,
+  Base_time_ratio = matched_ratios$Ratio,
+  Base_time_ratio_1h_90d = ratio_table(
+    lm_matched_limited, lag_limited$created_day)$Ratio,
+  Lag_time_ratio = lag_ratios$Ratio,
+  Lag_time_ratio_1h_90d = ratio_table(
+    lm_lag_limited, lag_limited$created_day)$Ratio)
+print(lag_sensitivity, digits = 4, row.names = FALSE)
+```
+
+```{r sensitivity-summary-table}
+# Extract Brooklyn-to-Bronx sensitivity results
+brooklyn_lag <- subset(
+  lag_sensitivity,
+  Borough == "BROOKLYN")
+
+# Summarize the three model specifications
+paper_sensitivity <- data.frame(
+  Model = c(
+    "Full-cohort base",
+    "Same-sample base",
+    "Extended"),
+  Cox_HR = round(c(
+    hr_full$HR[1],
+    brooklyn_lag$Base_HR,
+    brooklyn_lag$Lag_HR), 4),
+  Cox_HR_30d = round(c(
+    hr_30$HR[1],
+    brooklyn_lag$Base_HR_30d,
+    brooklyn_lag$Lag_HR_30d), 4),
+  Time_ratio = c(
+    ratios$Ratio[1],
+    brooklyn_lag$Base_time_ratio,
+    brooklyn_lag$Lag_time_ratio),
+  Time_ratio_restricted = c(
+    limited_ratios$Ratio[1],
+    brooklyn_lag$Base_time_ratio_1h_90d,
+    brooklyn_lag$Lag_time_ratio_1h_90d))
+
+print(paper_sensitivity, row.names = FALSE)
+```
+
+The restrictions examine sensitivity to follow-up and duration choices.
+The separate-control comparison examines sensitivity to the added covariates.
+The PH diagnostics and limited overlap require their own interpretation.
+
+# 3.7 Main Findings
+
+The Bronx has a higher early closing percentage than Brooklyn and Queens.
+By day 90, a larger proportion of Bronx complaints remains open.
+The interval-specific Cox models show how these comparisons change over time.
+
+The study covers one heating season and uses recorded administrative closure.
+Unmeasured complaint severity and building conditions may differ across boroughs.
+Repeated complaints from the same building across dates may also be correlated.
+The observed-closure regression can be affected by selection from right-censoring.
+The recent-volume extension shows how borough comparisons depend on the
+included demand measures. Large coefficient changes require consideration
+of covariate overlap and model assumptions.
+
+# References
+
+[Survival outcomes and intervals](https://stat.ethz.ch/R-manual/R-devel/library/survival/html/Surv.html)
+
+[Cox regression](https://stat.ethz.ch/R-manual/R-devel/library/survival/html/coxph.html)
+
+[PH diagnostics](https://stat.ethz.ch/R-manual/R-devel/library/survival/html/cox.zph.html)
+
+[Nested linear-model comparisons](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/anova.lm.html)
